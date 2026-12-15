@@ -1,0 +1,19 @@
+# Only what the shared `uxm` catalog does not carry.
+
+[versions]
+adventure = "5.2.0"
+gson = "2.11.0"
+slf4j = "2.0.16"
+javalin = "6.4.0"
+lettuce = "7.6.0.RELEASE"
+
+[libraries]
+adventure-api = { module = "net.kyori:adventure-api", version.ref = "adventure" }
+adventure-mini = { module = "net.kyori:adventure-text-minimessage", version.ref = "adventure" }
+gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
+slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
+javalin = { module = "io.javalin:javalin", version.ref = "javalin" }
+lettuce-core = { module = "io.lettuce:lettuce-core", version.ref = "lettuce" }
+
+[bundles]
+adventure = ["adventure-api", "adventure-mini"]

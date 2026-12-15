@@ -1,0 +1,108 @@
+package com.uxplima.uxmskyblock.bukkit.stranger;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.logging.Logger;
+
+import org.bukkit.Bukkit;
+import org.bukkit.Material;
+import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.Levelled;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockPlaceEvent;
+
+import com.uxplima.uxmskyblock.bukkit.config.StrangerRealmsConfiguration;
+import com.uxplima.uxmskyblock.core.application.scheduler.SchedulerPort;
+import com.uxplima.uxmskyblock.core.domain.stranger.NamePattern;
+import org.jspecify.annotations.Nullable;
+
+public final class Glimmer implements Listener {
+
+    private static final Logger LOGGER = Logger.getLogger(Glimmer.class.getName());
+
+    private final Realms realms;
+    private final SchedulerPort scheduler;
+    private final List<NamePattern> lights = new ArrayList<>();
+    private final int level;
+
+    public Glimmer(Realms realms, SchedulerPort scheduler, StrangerRealmsConfiguration.Glimmer glimmer) {
+        this.realms = Objects.requireNonNull(realms, "realms must not be null");
+        this.scheduler = Objects.requireNonNull(scheduler, "scheduler must not be null");
+        this.level = glimmer.level();
+        for (String written : glimmer.lights()) {
+            try {
+                lights.add(new NamePattern(written));
+            } catch (IllegalArgumentException e) {
+                LOGGER.warning(() -> "modules/strangerrealms.conf glimmer lights: " + written + " is no pattern.");
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onLight(BlockPlaceEvent event) {
+        Block light = event.getBlockPlaced();
+        if (isLight(light.getType())) {
+            across(light, true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onDark(BlockBreakEvent event) {
+        Block light = event.getBlock();
+        if (isLight(light.getType())) {
+            across(light, false);
+        }
+    }
+
+    private boolean isLight(Material type) {
+        String name = type.name();
+        for (NamePattern pattern : lights) {
+            if (pattern.matches(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void across(Block light, boolean lit) {
+        String other = otherWorld(light.getWorld().getName(), light.getX(), light.getZ());
+        if (other == null) {
+            return;
+        }
+        int x = light.getX();
+        int y = light.getY();
+        int z = light.getZ();
+        scheduler.onRegion(other, x >> 4, z >> 4, () -> {
+            World world = Bukkit.getWorld(other);
+            if (world == null || y < world.getMinHeight() || y >= world.getMaxHeight()) {
+                return;
+            }
+            Block there = world.getBlockAt(x, y, z);
+            if (lit && there.getType().isAir()) {
+                there.setBlockData(glimmer(), false);
+            } else if (!lit && there.getType() == Material.LIGHT) {
+                there.setType(Material.AIR, false);
+            }
+        });
+    }
+
+    private BlockData glimmer() {
+        BlockData data = Material.LIGHT.createBlockData();
+        if (data instanceof Levelled levelled) {
+            levelled.setLevel(Math.min(level, levelled.getMaximumLevel()));
+        }
+        return data;
+    }
+
+    private @Nullable String otherWorld(String world, int x, int z) {
+        return realms.placeOf(world, x, z)
+                .map(place -> place.otherWorld(realms.upsideDownWorld()))
+                .orElse(null);
+    }
+}

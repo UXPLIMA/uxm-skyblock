@@ -1,0 +1,377 @@
+package com.uxplima.uxmskyblock.bukkit.i18n;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.Reader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.logging.Logger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.minimessage.MiniMessage;
+import net.kyori.adventure.text.minimessage.tag.Tag;
+import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
+
+import com.uxplima.uxmlib.text.language.LibraryWords;
+import com.uxplima.uxmlib.text.style.SmallCapsTag;
+import com.uxplima.uxmlib.text.style.Styler;
+import com.uxplima.uxmlib.text.style.Theme;
+import org.spongepowered.configurate.CommentedConfigurationNode;
+import org.spongepowered.configurate.ConfigurationNode;
+import org.spongepowered.configurate.hocon.HoconConfigurationLoader;
+
+public final class MessageProvider {
+
+    private static final Logger LOGGER = Logger.getLogger(MessageProvider.class.getName());
+    private static final MiniMessage MINI_MESSAGE = MiniMessage.miniMessage();
+    private static final String DEFAULT_LOCALE = "en";
+
+    private final String defaultLocale;
+    private final Map<String, Map<String, String>> localeCatalogs = new ConcurrentHashMap<>();
+    private final Map<String, Map<String, List<String>>> localeLists = new ConcurrentHashMap<>();
+    private final Map<String, String> prefixes = new ConcurrentHashMap<>();
+
+    private volatile Styler styler = new Styler(Theme.defaults());
+
+    private final Map<String, String> styled = new ConcurrentHashMap<>();
+
+    private volatile Theme styledWith = styler.theme();
+
+    public MessageProvider() {
+        this(DEFAULT_LOCALE);
+    }
+
+    public MessageProvider(String defaultLocale) {
+        this.defaultLocale = (defaultLocale != null && !defaultLocale.isBlank())
+                ? defaultLocale.toLowerCase(Locale.ROOT)
+                : DEFAULT_LOCALE;
+    }
+
+    public void loadFromStream(String locale, InputStream in) throws IOException {
+        Objects.requireNonNull(locale, "locale must not be null");
+        Objects.requireNonNull(in, "in must not be null");
+
+        String normalizedLocale = locale.toLowerCase(Locale.ROOT);
+        try (Reader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            HoconConfigurationLoader loader = HoconConfigurationLoader.builder()
+                    .source(() -> new BufferedReader(reader))
+                    .build();
+            CommentedConfigurationNode root = loader.load();
+            loadNode(normalizedLocale, root);
+        }
+    }
+
+    public void loadFromFile(String locale, Path path) throws IOException {
+        Objects.requireNonNull(locale, "locale must not be null");
+        Objects.requireNonNull(path, "path must not be null");
+
+        if (!Files.exists(path)) {
+            LOGGER.warning(() -> "Localization file does not exist: " + path);
+            return;
+        }
+
+        try (InputStream in = Files.newInputStream(path)) {
+            loadFromStream(locale, in);
+        }
+    }
+
+    private static final Pattern BUNDLED_CATALOG = Pattern.compile("messages_([A-Za-z0-9_-]+)\\.conf");
+
+    public void loadBundledDefaults(ClassLoader classLoader) {
+        Objects.requireNonNull(classLoader, "classLoader must not be null");
+
+        Set<String> locales = bundledLocales(classLoader);
+        if (locales.isEmpty()) {
+            LOGGER.warning("No bundled localization catalog was found at all.");
+            return;
+        }
+        for (String lang : locales) {
+            String resourcePath = "messages/messages_" + lang + ".conf";
+            try (InputStream in = classLoader.getResourceAsStream(resourcePath)) {
+                if (in != null) {
+                    loadFromStream(lang, in);
+                    LOGGER.info(() -> "Loaded bundled localization catalog for locale: " + lang);
+                } else {
+                    LOGGER.warning(() -> "Bundled localization catalog not found: " + resourcePath);
+                }
+            } catch (IOException e) {
+                LOGGER.warning(() -> "Failed to load bundled localization for " + lang + ": " + e.getMessage());
+            }
+        }
+        underlayLibraryWords();
+    }
+
+    private void underlayLibraryWords() {
+        Map<String, Map<String, String>> library = new HashMap<>();
+        for (Map.Entry<Locale, Map<String, String>> language :
+                LibraryWords.shipped().entrySet()) {
+            library.put(language.getKey().getLanguage().toLowerCase(Locale.ROOT), language.getValue());
+        }
+        for (String locale : Set.copyOf(localeCatalogs.keySet())) {
+            Map<String, String> words = library.get(locale);
+            if (words == null) {
+                continue;
+            }
+            Map<String, String> catalog = new HashMap<>(localeCatalogs.get(locale));
+            words.forEach(catalog::putIfAbsent);
+            localeCatalogs.put(locale, Collections.unmodifiableMap(catalog));
+        }
+    }
+
+    static Set<String> bundledLocales(ClassLoader classLoader) {
+        Set<String> locales = new java.util.TreeSet<>();
+        try {
+            java.util.Enumeration<java.net.URL> roots = classLoader.getResources("messages");
+            while (roots.hasMoreElements()) {
+                java.net.URL root = roots.nextElement();
+                if ("jar".equals(root.getProtocol())) {
+                    collectFromJar(root, locales);
+                } else if ("file".equals(root.getProtocol())) {
+                    collectFromDirectory(root, locales);
+                }
+            }
+        } catch (IOException e) {
+            LOGGER.warning(() -> "The bundled messages folder could not be read: " + e.getMessage());
+        }
+        return locales;
+    }
+
+    private static void collectFromJar(java.net.URL root, Set<String> locales) {
+        try {
+            java.net.URLConnection connection = root.openConnection();
+            if (!(connection instanceof java.net.JarURLConnection jarConnection)) {
+                return;
+            }
+            try (java.util.jar.JarFile jar = jarConnection.getJarFile()) {
+                java.util.Enumeration<java.util.jar.JarEntry> entries = jar.entries();
+                while (entries.hasMoreElements()) {
+                    String name = entries.nextElement().getName();
+                    if (!name.startsWith("messages/")) {
+                        continue;
+                    }
+                    addLocale(name.substring("messages/".length()), locales);
+                }
+            }
+        } catch (IOException e) {
+            LOGGER.warning(() -> "The bundled messages jar could not be read: " + e.getMessage());
+        }
+    }
+
+    private static void collectFromDirectory(java.net.URL root, Set<String> locales) {
+        try {
+            Path directory = Path.of(root.toURI());
+            if (!Files.isDirectory(directory)) {
+                return;
+            }
+            try (java.util.stream.Stream<Path> files = Files.list(directory)) {
+                files.forEach(file -> addLocale(file.getFileName().toString(), locales));
+            }
+        } catch (IOException | java.net.URISyntaxException e) {
+            LOGGER.warning(() -> "The bundled messages folder could not be listed: " + e.getMessage());
+        }
+    }
+
+    private static void addLocale(String fileName, Set<String> locales) {
+        Matcher matcher = BUNDLED_CATALOG.matcher(fileName);
+        if (matcher.matches()) {
+            locales.add(matcher.group(1).toLowerCase(Locale.ROOT));
+        }
+    }
+
+    private void loadNode(String locale, ConfigurationNode root) {
+        Map<String, String> catalog = new HashMap<>(localeCatalogs.getOrDefault(locale, Map.of()));
+        Map<String, List<String>> lists = new HashMap<>(localeLists.getOrDefault(locale, Map.of()));
+
+        String prefix = root.node("prefix").getString();
+        if (prefix != null && !prefix.isEmpty()) {
+            prefixes.put(locale, prefix);
+        } else {
+            prefixes.putIfAbsent(locale, "");
+        }
+
+        flattenNode("", root, catalog, lists);
+        localeCatalogs.put(locale, Collections.unmodifiableMap(catalog));
+        localeLists.put(locale, Collections.unmodifiableMap(lists));
+    }
+
+    private void flattenNode(
+            String currentPath, ConfigurationNode node, Map<String, String> out, Map<String, List<String>> lists) {
+        if (node.isMap()) {
+            for (Map.Entry<Object, ? extends ConfigurationNode> entry :
+                    node.childrenMap().entrySet()) {
+                String key = String.valueOf(entry.getKey());
+                String nextPath = currentPath.isEmpty() ? key : currentPath + "." + key;
+                flattenNode(nextPath, entry.getValue(), out, lists);
+            }
+        } else if (node.isList()) {
+            List<String> values = new ArrayList<>();
+            for (ConfigurationNode child : node.childrenList()) {
+                String value = child.getString();
+                if (value != null) {
+                    values.add(value);
+                }
+            }
+            lists.put(currentPath, List.copyOf(values));
+        } else {
+            String value = node.getString();
+            if (value != null) {
+                out.put(currentPath, value);
+            }
+        }
+    }
+
+    public String getRaw(String key, String locale) {
+        Objects.requireNonNull(key, "key must not be null");
+        String targetLocale = (locale != null && !locale.isBlank()) ? locale.toLowerCase(Locale.ROOT) : defaultLocale;
+
+        Map<String, String> catalog = localeCatalogs.get(targetLocale);
+        if (catalog != null && catalog.containsKey(key)) {
+            return catalog.get(key);
+        }
+
+        if (!targetLocale.equals(defaultLocale)) {
+            Map<String, String> defaultCatalog = localeCatalogs.get(defaultLocale);
+            if (defaultCatalog != null && defaultCatalog.containsKey(key)) {
+                return defaultCatalog.get(key);
+            }
+        }
+
+        return key;
+    }
+
+    public Component getComponent(String key, String locale, TagResolver... resolvers) {
+        String template = getRaw(key, locale);
+        if (template.equals(key)) {
+            return deserialize(template, resolvers);
+        }
+        String targetLocale = (locale != null && !locale.isBlank()) ? locale.toLowerCase(Locale.ROOT) : defaultLocale;
+
+        String full = carriesItsPrefix(template)
+                ? template
+                : prefixes.getOrDefault(targetLocale, prefixes.getOrDefault(defaultLocale, "")) + template;
+        return deserialize(style(full, targetLocale), resolvers);
+    }
+
+    public Component getComponentWithoutPrefix(String key, String locale, TagResolver... resolvers) {
+        String template = getRaw(key, locale);
+        if (template.equals(key)) {
+            return deserialize(template, resolvers);
+        }
+        return deserialize(style(withoutItsPrefix(template), locale), resolvers);
+    }
+
+    private static final Pattern OPENING_PREFIX = Pattern.compile("^\\s*<e?tag:(?:'[^']*'|\"[^\"]*\"|[^>]*)>\\s*");
+
+    private static String withoutItsPrefix(String template) {
+        return OPENING_PREFIX.matcher(template).replaceFirst("");
+    }
+
+    private static boolean carriesItsPrefix(String template) {
+        String opening = template.stripLeading();
+        return opening.startsWith("<tag:") || opening.startsWith("<etag:");
+    }
+
+    public void useStyler(Styler styler) {
+        this.styler = Objects.requireNonNull(styler, "styler must not be null");
+    }
+
+    int styledLines() {
+        return styled.size();
+    }
+
+    public Styler styler() {
+        return styler;
+    }
+
+    public String style(String template, String locale) {
+        Objects.requireNonNull(template, "template must not be null");
+        String language = (locale != null && !locale.isBlank()) ? locale.toLowerCase(Locale.ROOT) : defaultLocale;
+        Theme theme = styler.theme();
+        if (theme != styledWith) {
+            styled.clear();
+            styledWith = theme;
+        }
+        Locale reader = Locale.forLanguageTag(language.replace('_', '-'));
+        char letters = theme.smallCaps(reader) ? 'C' : 'P';
+        return styled.computeIfAbsent(letters + template, any -> styler.apply(template, reader));
+    }
+
+    public List<String> getRawList(String key, String locale) {
+        Objects.requireNonNull(key, "key must not be null");
+        String targetLocale = (locale != null && !locale.isBlank()) ? locale.toLowerCase(Locale.ROOT) : defaultLocale;
+
+        Map<String, List<String>> lists = localeLists.get(targetLocale);
+        if (lists != null && lists.containsKey(key)) {
+            return lists.get(key);
+        }
+
+        if (!targetLocale.equals(defaultLocale)) {
+            Map<String, List<String>> defaultLists = localeLists.get(defaultLocale);
+            if (defaultLists != null && defaultLists.containsKey(key)) {
+                return defaultLists.get(key);
+            }
+        }
+
+        return List.of();
+    }
+
+    public Component renderTemplate(String template, TagResolver... resolvers) {
+        Objects.requireNonNull(template, "template must not be null");
+        return deserialize(template, resolvers);
+    }
+
+    public Component renderCatalogued(String template, String locale, TagResolver... resolvers) {
+        return deserialize(style(template, locale), resolvers);
+    }
+
+    private volatile java.util.function.UnaryOperator<String> commandLine = word -> "/is " + word;
+
+    public void useCommandLines(java.util.function.UnaryOperator<String> commandLine) {
+        this.commandLine = Objects.requireNonNull(commandLine, "commandLine must not be null");
+    }
+
+    public String commandLine(String word) {
+        return commandLine.apply(word);
+    }
+
+    private Component deserialize(String template, TagResolver... resolvers) {
+        TagResolver commands = TagResolver.resolver(
+                "cmd",
+                (arguments, context) -> Tag.selfClosingInserting(Component.text(
+                        commandLine.apply(arguments.popOr("cmd needs a word").value()))));
+        return MINI_MESSAGE.deserialize(
+                template, TagResolver.resolver(TagResolver.resolver(resolvers), commands, SmallCapsTag.RESOLVER));
+    }
+
+    public Set<String> getAvailableLocales() {
+        return Collections.unmodifiableSet(localeCatalogs.keySet());
+    }
+
+    public Set<String> getKeys(String locale) {
+        Map<String, String> catalog = localeCatalogs.get(locale.toLowerCase(Locale.ROOT));
+        return catalog != null ? catalog.keySet() : Collections.emptySet();
+    }
+
+    public Set<String> getListKeys(String locale) {
+        Map<String, List<String>> lists = localeLists.get(locale.toLowerCase(Locale.ROOT));
+        return lists != null ? lists.keySet() : Collections.emptySet();
+    }
+
+    public String defaultLocale() {
+        return defaultLocale;
+    }
+}
