@@ -9,7 +9,9 @@ import org.bukkit.entity.Player;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 
 import net.kyori.adventure.audience.Audience;
+import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
+import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
@@ -17,6 +19,8 @@ import com.uxplima.uxmlib.command.Cmd;
 import com.uxplima.uxmlib.command.Gate;
 import com.uxplima.uxmlib.health.HealthCheck;
 import com.uxplima.uxmlib.health.HealthReport;
+import com.uxplima.uxmlib.health.HealthResult;
+import com.uxplima.uxmlib.text.message.MessageKey;
 import com.uxplima.uxmskyblock.bukkit.i18n.Messages;
 import com.uxplima.uxmskyblock.bukkit.permission.CatalogPermissions;
 import com.uxplima.uxmskyblock.core.application.scheduler.SchedulerPort;
@@ -56,16 +60,26 @@ public final class IslandDoctorCommands {
                 send(
                         sender,
                         key,
-                        Placeholder.unparsed("check", entry.name()),
-                        Placeholder.unparsed("said", entry.result().message()));
+                        Placeholder.component("check", messages.renderPlain(sender, "doctor.check." + entry.name())),
+                        Placeholder.component("said", said(sender, entry.result())));
             }
             send(sender, report.hasFailure() ? "doctor.unwell" : "doctor.well");
         });
         return Cmd.OK;
     }
 
-    private void send(
-            Audience audience, String key, net.kyori.adventure.text.minimessage.tag.resolver.TagResolver... resolvers) {
+    private Component said(Audience reader, HealthResult result) {
+        MessageKey line = result.line();
+        if (line == null) {
+            return Component.text(result.message());
+        }
+        TagResolver[] values = result.values().entrySet().stream()
+                .map(value -> Placeholder.unparsed(value.getKey(), value.getValue()))
+                .toArray(TagResolver[]::new);
+        return messages.renderPlain(reader, line.path(), values);
+    }
+
+    private void send(Audience audience, String key, TagResolver... resolvers) {
         var line = messages.render(audience, key, resolvers);
         if (audience instanceof Player player) {
             schedulerPort.onEntity(new PlayerUuid(player.getUniqueId()), () -> {
