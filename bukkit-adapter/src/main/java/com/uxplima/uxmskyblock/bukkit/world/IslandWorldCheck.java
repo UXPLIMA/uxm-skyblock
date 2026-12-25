@@ -10,7 +10,21 @@ import org.jspecify.annotations.Nullable;
 
 public final class IslandWorldCheck {
 
+    public enum State {
+        FINE,
+        MISSING,
+        TERRAIN
+    }
+
     private IslandWorldCheck() {}
+
+    public static State of(@Nullable World world) {
+        if (world == null) {
+            return State.MISSING;
+        }
+        ChunkGenerator generator = world.getGenerator();
+        return generator instanceof VoidIslandGenerator ? State.FINE : State.TERRAIN;
+    }
 
     public static Optional<String> warningFor(String worldName, @Nullable World world, String pluginName) {
         Objects.requireNonNull(worldName, "worldName must not be null");

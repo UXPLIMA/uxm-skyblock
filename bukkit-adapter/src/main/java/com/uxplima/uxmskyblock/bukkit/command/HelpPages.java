@@ -24,14 +24,14 @@ final class HelpPages {
         void say(Audience audience, String key, TagResolver... resolvers);
     }
 
-    private static final int HELP_PAGE = 10;
-
     private final Messages messages;
     private final Say say;
+    private final int pageSize;
 
-    HelpPages(Messages messages, Say say) {
+    HelpPages(Messages messages, Say say, int pageSize) {
         this.messages = Objects.requireNonNull(messages, "messages must not be null");
         this.say = Objects.requireNonNull(say, "say must not be null");
+        this.pageSize = pageSize;
     }
 
     int show(CommandSourceStack source, int page, String rootWord, List<ConfiguredCommandTree.Branch> helpBranches) {
@@ -49,7 +49,7 @@ final class HelpPages {
                 usable.add(branch);
             }
         }
-        int pages = Math.max(1, (usable.size() + HELP_PAGE - 1) / HELP_PAGE);
+        int pages = Math.max(1, (usable.size() + pageSize - 1) / pageSize);
         int shown = Math.min(Math.max(1, page), pages);
         say.say(
                 sender,
@@ -57,7 +57,7 @@ final class HelpPages {
                 Placeholder.unparsed("page", Integer.toString(shown)),
                 Placeholder.unparsed("pages", Integer.toString(pages)));
         for (ConfiguredCommandTree.Branch branch :
-                usable.subList((shown - 1) * HELP_PAGE, Math.min(usable.size(), shown * HELP_PAGE))) {
+                usable.subList((shown - 1) * pageSize, Math.min(usable.size(), shown * pageSize))) {
             String usage = "help.commands." + branch.key() + ".usage";
             Component usageLine = messages.has(usage)
                             && !messages.provider().getRaw(usage, "en").isBlank()

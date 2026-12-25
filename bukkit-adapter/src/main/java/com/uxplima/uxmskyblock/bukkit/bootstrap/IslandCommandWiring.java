@@ -374,9 +374,9 @@ final class IslandCommandWiring {
                 SkyblockHealth.placeholders(
                         () -> integration.placeholderExpansion().isPublished()),
                 SkyblockHealth.islandWorld(
-                        () -> IslandWorldCheck.warningFor(
-                                islandWorld, plugin.getServer().getWorld(islandWorld), plugin.getName()),
-                        () -> plugin.getServer().getWorld(islandWorld) != null),
+                        islandWorld,
+                        plugin.getName(),
+                        () -> IslandWorldCheck.of(plugin.getServer().getWorld(islandWorld))),
                 SkyblockHealth.economy(() -> integration.economyBridge().isEconomyAvailable()));
         tree.setHealthChecks(() -> checks);
         tree.useSchematics(gameplay::islandSchematics);

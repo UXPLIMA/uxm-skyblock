@@ -196,6 +196,8 @@ public final class IslandCommandTree extends IslandCommandSettings {
         this.socialWindows = windows;
     }
 
+    private static final int HELP_PAGE_SIZE = 7;
+
     private com.uxplima.uxmlib.command.annotation.@Nullable ConfiguredCommands commandNames;
 
     public void useCommandNames(com.uxplima.uxmlib.command.annotation.@Nullable ConfiguredCommands names) {
@@ -429,7 +431,9 @@ public final class IslandCommandTree extends IslandCommandSettings {
     }
 
     private int executeHelp(CommandContext<CommandSourceStack> ctx, int page) {
-        return new HelpPages(messages, this::send).show(ctx.getSource(), page, rootWord, helpBranches);
+        com.uxplima.uxmlib.command.annotation.ConfiguredCommands file = this.commandNames;
+        int pageSize = file == null ? HELP_PAGE_SIZE : file.helpPageSize();
+        return new HelpPages(messages, this::send, pageSize).show(ctx.getSource(), page, rootWord, helpBranches);
     }
 
     private int executeProfileSwitch(CommandContext<CommandSourceStack> ctx) {
