@@ -41,6 +41,7 @@ dependencies {
     implementation(uxm.bstats.bukkit)
 
     testImplementation(uxm.archunit.junit)
+    testRuntimeOnly(libs.javalin)
 }
 
 tasks.shadowJar {
@@ -48,25 +49,17 @@ tasks.shadowJar {
     exclude("net/kyori/**")
     dependencies {
         exclude(dependency("org.jetbrains:annotations:.*"))
-        exclude(dependency("io.netty:.*:.*"))
+        exclude(dependency("io.netty:netty-(?!resolver-dns|codec-dns).*:.*"))
+        exclude(dependency("io.projectreactor:.*:.*"))
+        exclude(dependency("org.reactivestreams:.*:.*"))
     }
     manifest { attributes("paperweight-mappings-namespace" to "mojang") }
-    for ((from, to) in listOf(
-        "com.google.gson" to "gson",
-        "io.lettuce" to "lettuce",
-        "reactor" to "reactor",
-        "org.reactivestreams" to "reactivestreams",
-        "redis.clients" to "jedis",
-        "io.javalin" to "javalin",
-        "org.eclipse.jetty" to "jetty",
-        "jakarta.servlet" to "jakarta.servlet",
-        "javax.servlet" to "javax.servlet",
-        "kotlin" to "kotlin",
-        "org.intellij" to "intellij",
-        "org.jetbrains" to "jetbrains",
-    )) {
-        relocate(from, "com.uxplima.uxmskyblock.libs.$to")
-    }
+    relocate("com.google.gson", "com.uxplima.uxmskyblock.libs.gson")
+    relocate("io.lettuce", "com.uxplima.uxmskyblock.libs.lettuce")
+    relocate("io.netty.resolver.dns", "com.uxplima.uxmskyblock.libs.netty.resolver.dns")
+    relocate("io.netty.handler.codec.dns", "com.uxplima.uxmskyblock.libs.netty.handler.codec.dns")
+    relocate("redis.clients.authentication", "com.uxplima.uxmskyblock.libs.redisauth")
+    relocate("rebindAddress", "com.uxplima.uxmskyblock.libs.rebindAddress")
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
     filesNotMatching("META-INF/services/**") { duplicatesStrategy = DuplicatesStrategy.EXCLUDE }
 }
@@ -78,7 +71,7 @@ val verifyNamespace by tasks.registering {
     val jar = tasks.shadowJar.flatMap { it.archiveFile }
     inputs.file(jar)
     doLast {
-        val allowed = listOf("com/uxplima/uxmskyblock/", "org/sqlite/")
+        val allowed = listOf("com/uxplima/uxmskyblock/")
         val stray = sortedSetOf<String>()
         ZipFile(jar.get().asFile).use { zip ->
             for (entry in zip.entries()) {

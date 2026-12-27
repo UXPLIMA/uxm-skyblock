@@ -6,7 +6,8 @@ dependencies {
     implementation(project(":api"))
     implementation(project(":core"))
 
-    implementation(libs.javalin)
+    compileOnly(libs.javalin)
+    testImplementation(libs.javalin)
     implementation(libs.gson)
     compileOnly(libs.slf4j.api)
 }
